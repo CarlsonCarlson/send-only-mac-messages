@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3] - 2026-12-04
+
+- Send at any hour again: remove the 8pm to 8am Pacific refusal and the
+  `rejected:quiet_hours` result added in 0.3.2 (Carlson, 2026-12-04: "it should send
+  from the number immediately. remove the 8am 8pm time window too"). `send_message`
+  no longer takes a `clock`. Every other check is unchanged.
+
 ## [0.3.2] - 2026-10-27
 
 - Refuse every send from 8pm to 8am Pacific with `rejected:quiet_hours` (Carlson,
