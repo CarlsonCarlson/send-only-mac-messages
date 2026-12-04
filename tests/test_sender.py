@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import datetime
+import importlib
 import subprocess
-from collections.abc import Callable
-from datetime import datetime
+import time
 from unittest.mock import Mock, patch
 
 import pytest
 
+from send_only_mac_messages import sender as sender_module
 from send_only_mac_messages.sender import (
     IMESSAGE_ONLY,
     IMESSAGE_WITH_SMS_FALLBACK,
@@ -908,77 +910,41 @@ def test_timeout_is_reported_without_retrying() -> None:
     mocked_run.assert_called_once()
 
 
-# Kevin's line sends nothing from 8pm to 8am Pacific (Carlson, 2026-10-27:
-# "no more sending past 8pm"). Each test passes the moment in as `clock`.
-def _at(moment: str) -> Callable[[], datetime]:
-    return lambda: datetime.fromisoformat(moment)
-
-
+# Kevin's line sends at any hour (Carlson, 2026-12-04: "it should send from the
+# number immediately. remove the 8am 8pm time window too"). The wall clock is
+# frozen at night in Pacific time and the sender module is reloaded under it, so
+# any clock the module reads sees the frozen moment. The send still goes out.
 @pytest.mark.parametrize(
-    ("moment", "sends"),
+    "moment",
     [
-        ("2026-10-27T19:59:59-07:00", True),
-        ("2026-10-27T20:00:00-07:00", False),
-        ("2026-10-28T07:59:59-07:00", False),
-        ("2026-10-28T08:00:00-07:00", True),
-        ("2026-12-02T03:59:59+00:00", True),  # 7:59:59 pm PST
-        ("2026-12-02T04:00:00+00:00", False),  # 8:00 pm PST
-        ("2026-10-28T03:00:00+00:00", False),  # 8:00 pm PDT
+        "2026-12-04T20:00:00-08:00",
+        "2026-12-05T03:00:00-08:00",
+        "2026-07-04T20:00:00-07:00",
+        "2026-07-05T03:00:00-07:00",
     ],
 )
-def test_quiet_hours_refuse_before_messages_is_touched(
-    moment: str, sends: bool
-) -> None:
+def test_sends_at_night_pacific(moment: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    frozen = datetime.datetime.fromisoformat(moment)
+
+    class FrozenDatetime(datetime.datetime):
+        @classmethod
+        def now(cls, tz: datetime.tzinfo | None = None) -> FrozenDatetime:
+            return cls.fromtimestamp(frozen.timestamp(), tz)
+
     outcome = SendAttemptOutcome(
         AttemptState.DELIVERED, MessageTransport.IMESSAGE, CorrelationConfidence.EXACT
     )
     sender = Mock(return_value=outcome)
+    try:
+        with monkeypatch.context() as night:
+            night.setattr(datetime, "datetime", FrozenDatetime)
+            night.setattr(time, "time", frozen.timestamp)
+            at_night = importlib.reload(sender_module)
+            result = at_night.send_message(
+                "4155551234", "hello", IMESSAGE_ONLY, upstream_sender=sender
+            )
+    finally:
+        importlib.reload(sender_module)
 
-    result = send_message(
-        "4155551234", "hello", IMESSAGE_ONLY, upstream_sender=sender, clock=_at(moment)
-    )
-
-    if sends:
-        assert result == "delivered:iMessage"
-        sender.assert_called_once()
-    else:
-        assert result == "rejected:quiet_hours"
-        sender.assert_not_called()
-
-
-@pytest.mark.parametrize("mode", [IMESSAGE_ONLY, IMESSAGE_WITH_SMS_FALLBACK, SMS_ONLY])
-def test_quiet_hours_cover_every_mode_and_groups(mode: str) -> None:
-    senders = {
-        name: Mock() for name in ("upstream_sender", "sms_sender", "group_sender")
-    }
-    night = _at("2026-10-27T23:00:00-07:00")
-
-    assert send_message("4155551234", "hello", mode, clock=night, **senders) == (  # type: ignore[arg-type]
-        "rejected:quiet_hours"
-    )
-    assert send_message(
-        GROUP_CHAT_ID, "hello", IMESSAGE_ONLY, clock=night, **senders
-    ) == ("rejected:quiet_hours")
-    for sender in senders.values():
-        sender.assert_not_called()
-
-
-def test_quiet_hours_come_before_input_checks() -> None:
-    assert (
-        send_message(
-            "not a number",
-            "hello",
-            IMESSAGE_ONLY,
-            clock=_at("2026-10-27T21:00:00-07:00"),
-        )
-        == "rejected:quiet_hours"
-    )
-    assert (
-        send_message(
-            "not a number",
-            "hello",
-            IMESSAGE_ONLY,
-            clock=_at("2026-10-27T12:00:00-07:00"),
-        )
-        == "rejected:invalid_recipient"
-    )
+    assert result == "delivered:iMessage"
+    sender.assert_called_once_with("+14155551234", "hello")
