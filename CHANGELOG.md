@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.4] - 2026-12-04
+
+- Load a group chat Messages has not loaded before giving up (ADR-0010). When the
+  preflight cannot find the chat id, the sender runs
+  `open -g "imessage://open?groupid=<id>"` once, polls the preflight every 2 seconds
+  for up to 20 seconds, and sends once the chat is scriptable. Nothing is sent by the
+  load. `rejected:unknown_chat_id` now means that load did not work either. Before
+  this, a quiet group needed someone to open it by hand in NoMachine (2026-12-04,
+  Mia's group).
+
 ## [0.3.3] - 2026-12-04
 
 - Send at any hour again: remove the 8pm to 8am Pacific refusal and the

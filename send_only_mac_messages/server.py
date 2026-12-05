@@ -84,10 +84,11 @@ chat id.
 - rejected:empty_message. The message is empty.
 - rejected:message_too_long. The message is longer than 4,000 characters.
 - rejected:group_requires_imessage_only. A group chat id needs imessage_only.
-- rejected:unknown_chat_id. Messages on this Mac did not find a chat with that id. \
-Messages only exposes conversations it has loaded, roughly the recent ones, so a \
-quiet group can be rejected even though it exists. Do not post into the group to \
-wake it. Report the result; once a member has posted there, the same id works.
+- rejected:unknown_chat_id. Messages on this Mac did not find a chat with that id, \
+even after the tool asked Messages to load it and waited 20 seconds. Messages only \
+exposes conversations it has loaded, so the tool loads a quiet group by itself \
+first; this result means that load did not work. Do not post into the group to \
+wake it, and do not send to its members one by one. Report the result.
 - rejected:group_not_imessage. That chat is not an iMessage chat.
 - rejected:invalid_delivery_mode. delivery_mode is not one of the allowed values.
 

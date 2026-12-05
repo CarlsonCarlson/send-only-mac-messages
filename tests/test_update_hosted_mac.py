@@ -23,7 +23,7 @@ def _git(repo: Path, *args: str) -> None:
 
 
 def _run_in_repo(
-    tmp_path: Path, *, detach: bool
+    tmp_path: Path, *, detach: bool, ssh_host: str = ""
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     repo = tmp_path / "repo"
     script = repo / ".agents/skills/update-hosted-mac/scripts/update-hosted-mac.sh"
@@ -49,7 +49,7 @@ def _run_in_repo(
     fake_bin.mkdir()
     for name in ("sshpass", "ssh"):
         fake = fake_bin / name
-        fake.write_text(f"#!/bin/sh\ntouch {called}\nexit 1\n")
+        fake.write_text(f"#!/bin/sh\necho {name} >> {called}\nexit 1\n")
         fake.chmod(0o755)
     password = tmp_path / "password"
     password.write_text("x")
@@ -58,6 +58,7 @@ def _run_in_repo(
         **os.environ,
         "PATH": f"{fake_bin}:{os.environ['PATH']}",
         "HOSTED_MAC_PASSWORD_FILE": str(password),
+        "HOSTED_MAC_SSH_HOST": ssh_host,
     }
     result = subprocess.run(
         ["bash", str(script), "--skip-local-gates", "--dry-run"],
@@ -82,3 +83,9 @@ def test_a_checked_out_branch_gets_past_the_branch_check(tmp_path: Path) -> None
 
     assert "HEAD is detached" not in result.stderr
     assert called.exists()
+
+
+def test_a_key_only_host_uses_ssh_and_never_sshpass(tmp_path: Path) -> None:
+    result, called = _run_in_repo(tmp_path, detach=False, ssh_host="kevinmac")
+
+    assert called.read_text().split() == ["ssh"]

@@ -38,8 +38,10 @@ exact tracked `HEAD`; dirty and untracked worktree content stays local.
 
 ## Required setup
 
-- Put the hosted SSH password in `secrets/hosted-mac-ssh-password` with mode `600`,
-  or set `HOSTED_MAC_PASSWORD_FILE` to an existing owner-only password file.
+- Agents set `HOSTED_MAC_SSH_HOST=kevinmac`, a key-only host in `~/.ssh/config`; ssh then
+  runs with `BatchMode` and no password file or `sshpass`.
+- Without it, put the hosted SSH password in `secrets/hosted-mac-ssh-password` with mode
+  `600`, or set `HOSTED_MAC_PASSWORD_FILE` to an existing owner-only password file.
 - The default target is `kevinhom@192.30.129.13`. Override it only when the user
   explicitly identifies a different principal and host.
 - Evidence stays content-free: omit passwords, bearer values, message content, phone

@@ -717,6 +717,41 @@ def _group_chat_preflight(chat_guid: str) -> Optional[SendAttemptOutcome]:
     return outcome
 
 
+_GROUP_LOAD_WAIT_SECONDS = 20.0
+_GROUP_LOAD_POLL_SECONDS = 2.0
+
+
+def _open_group_chat(chat_guid: str) -> None:
+    """
+    Ask Messages to load a group it has not loaded, without sending: Messages
+    hands scripts only its recently loaded chats, and `imessage://open?groupid=`
+    with the chat id's last part loads the existing group (ADR-0010).
+    """
+    group_id = chat_guid.split(";", 2)[2]
+    subprocess.run(
+        ["open", "-g", f"imessage://open?groupid={group_id}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+        check=False,
+    )
+
+
+def _preflight_loading_if_unknown(chat_guid: str) -> Optional[SendAttemptOutcome]:
+    """Run the preflight; on an unknown chat, load it once and poll until it is scriptable."""
+    preflight = _group_chat_preflight(chat_guid)
+    if preflight is None or preflight.reason is not ObservationReason.UNKNOWN_CHAT_ID:
+        return preflight
+    _open_group_chat(chat_guid)
+    deadline = time.monotonic() + _GROUP_LOAD_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(_GROUP_LOAD_POLL_SECONDS)
+        preflight = _group_chat_preflight(chat_guid)
+        if preflight is None or preflight.reason is not ObservationReason.UNKNOWN_CHAT_ID:
+            return preflight
+    return preflight
+
+
 def _send_message_group_chat(chat_guid: str, message: str) -> SendAttemptOutcome:
     """
     Submit one iMessage into an existing group chat addressed by its exact
@@ -724,10 +759,11 @@ def _send_message_group_chat(chat_guid: str, message: str) -> SendAttemptOutcome
 
     Group sends are iMessage-only: a read-only preflight rejects unknown and
     non-iMessage chats, and the outer adapter never pairs a group send with
-    the SMS/RCS continuation. Observation correlates through the chat guid.
+    the SMS/RCS continuation. A group Messages has not loaded is loaded first.
+    Observation correlates through the chat guid.
     """
     try:
-        preflight = _group_chat_preflight(chat_guid)
+        preflight = _preflight_loading_if_unknown(chat_guid)
     except Exception:
         return SendAttemptOutcome(
             state=AttemptState.UNEXPECTED_RESULT,
