@@ -6,7 +6,7 @@ import datetime
 import importlib
 import subprocess
 import time
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -214,20 +214,12 @@ def test_group_chat_applescript_targets_the_chat_id_without_a_participant() -> N
     assert outcome.reason is ObservationReason.GROUP_DELIVERY_NOT_REPORTED
 
 
-@pytest.mark.parametrize(
-    ("preflight", "token"),
-    [
-        ("rejected:unknown_chat_id", "rejected:unknown_chat_id"),
-        ("rejected:chat_not_imessage", "rejected:group_not_imessage"),
-    ],
-)
-def test_group_preflight_rejects_unknown_or_non_imessage_chats_without_sending(
-    preflight: str, token: str
-) -> None:
+def test_group_preflight_rejects_non_imessage_chats_without_sending() -> None:
     with (
+        patch("send_only_mac_messages.upstream_messages._open_group_chat") as opener,
         patch(
             "send_only_mac_messages.upstream_messages.run_applescript",
-            return_value=preflight,
+            return_value="rejected:chat_not_imessage",
         ) as script,
         patch(
             "send_only_mac_messages.upstream_messages._verify_send_in_db"
@@ -235,9 +227,93 @@ def test_group_preflight_rejects_unknown_or_non_imessage_chats_without_sending(
     ):
         result = send_message(GROUP_CHAT_ID, "hello", IMESSAGE_ONLY)
 
-    assert result == token
+    assert result == "rejected:group_not_imessage"
     assert script.call_count == 1
     assert "send " not in script.call_args.args[0]
+    opener.assert_not_called()
+    observer.assert_not_called()
+
+
+# Real refusals on Kevin's hosted Mac, ids redacted to the same shape (the repo is
+# public; the real ids are in the Kevin Automation send records):
+# - 2026-12-04 2:19 PM PST, Mia's church group, hex id: rejected:unknown_chat_id
+#   twice; `open imessage://open?addresses=<members>` left 276 loaded chats at 276.
+#   `open -g imessage://open?groupid=<hex>` loaded it within 2 s on 2026-12-04.
+# - 2026-11-05, Chris and Britt's group, hex id: rejected:unknown_chat_id.
+# - 2026-11-11, the Ng family group, chat<digits> id: rejected:unknown_chat_id twice;
+#   still unscriptable after the groupid load on 2026-12-04.
+MIA_1204_GROUP = "any;+;aaaa0000000000000000000000001204"
+CHRIS_BRITT_1105_GROUP = "any;+;bbbb0000000000000000000000001105"
+NG_1111_GROUP = "any;+;chat100000000000001111"
+
+
+def _sent_group_outcome() -> SendAttemptOutcome:
+    return SendAttemptOutcome(
+        state=AttemptState.SENT_UNCONFIRMED,
+        actual_transport=MessageTransport.IMESSAGE,
+        correlation_confidence=CorrelationConfidence.EXACT,
+        reason=ObservationReason.GROUP_DELIVERY_NOT_REPORTED,
+    )
+
+
+@pytest.mark.parametrize("chat_id", [MIA_1204_GROUP, CHRIS_BRITT_1105_GROUP])
+def test_unloaded_group_is_loaded_by_groupid_then_sent_once(chat_id: str) -> None:
+    with (
+        patch("send_only_mac_messages.upstream_messages.subprocess.run") as opener,
+        patch("send_only_mac_messages.upstream_messages.time.sleep"),
+        patch(
+            "send_only_mac_messages.upstream_messages.run_applescript",
+            side_effect=[
+                "rejected:unknown_chat_id",
+                "rejected:unknown_chat_id",
+                "iMessage",
+                "success",
+            ],
+        ) as script,
+        patch(
+            "send_only_mac_messages.upstream_messages._verify_send_in_db",
+            return_value=_sent_group_outcome(),
+        ),
+    ):
+        result = send_message(chat_id, "hello", IMESSAGE_ONLY)
+
+    assert result == "sent:iMessage:group-delivery-not-reported"
+    group_id = chat_id.split(";")[2]
+    assert opener.call_args_list == [
+        call(
+            ["open", "-g", f"imessage://open?groupid={group_id}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    ]
+    sends = [c.args[0] for c in script.call_args_list if "send " in c.args[0]]
+    assert len(sends) == 1
+
+
+def test_group_that_never_loads_is_refused_without_sending() -> None:
+    clock = iter(range(0, 1000))
+    with (
+        patch("send_only_mac_messages.upstream_messages.subprocess.run") as opener,
+        patch("send_only_mac_messages.upstream_messages.time.sleep"),
+        patch(
+            "send_only_mac_messages.upstream_messages.time.monotonic",
+            side_effect=lambda: float(next(clock)),
+        ),
+        patch(
+            "send_only_mac_messages.upstream_messages.run_applescript",
+            return_value="rejected:unknown_chat_id",
+        ) as script,
+        patch(
+            "send_only_mac_messages.upstream_messages._verify_send_in_db"
+        ) as observer,
+    ):
+        result = send_message(NG_1111_GROUP, "hello", IMESSAGE_ONLY)
+
+    assert result == "rejected:unknown_chat_id"
+    assert opener.call_count == 1
+    assert all("send " not in c.args[0] for c in script.call_args_list)
     observer.assert_not_called()
 
 

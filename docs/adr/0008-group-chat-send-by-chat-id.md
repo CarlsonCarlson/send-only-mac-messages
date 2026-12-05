@@ -53,7 +53,8 @@ direct phone path is unchanged, including its observer call.
   another (checked 2026-10-12).
 - Messages exposes only loaded conversations to scripting, roughly the recently
   active ones. A quiet group returns `rejected:unknown_chat_id` until any member
-  posts in it again. Observed 2026-10-12 on the hosted Mac: a group last used 17 days
+  posts in it again. (Superseded by ADR-0010: the sender now loads a quiet group
+  itself before it gives up.) Observed 2026-10-12 on the hosted Mac: a group last used 17 days
   earlier, ranked about 626th by recency, was rejected; one incoming message later it
   accepted the send.
 - The sender alias is the chat's existing `last_addressed_handle`; the tool cannot
