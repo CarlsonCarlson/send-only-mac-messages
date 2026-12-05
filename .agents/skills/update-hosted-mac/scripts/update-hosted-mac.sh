@@ -17,6 +17,8 @@ Options:
 Environment:
   HOSTED_MAC_SSH_TARGET     Default: kevinhom@192.30.129.13
   HOSTED_MAC_PASSWORD_FILE Default: secrets/hosted-mac-ssh-password
+  HOSTED_MAC_SSH_HOST      Optional key-only ssh host alias (e.g. kevinmac); when set,
+                           ssh uses that alias with BatchMode and no password file
   UV_VERSION               Default: 0.11.19
   REMOTE_PYTHON_VERSION    Default: 3.13
   UV_BIN                   Optional local uv executable override
@@ -51,8 +53,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 cd "$REPO_ROOT"
 
+# The branch name goes to the hosted Mac as an SSH argument; an empty one is dropped there.
+if [ -z "$(git branch --show-current)" ]; then
+  echo "HEAD is detached. Check out the branch to deploy (for example group-chat-send) and run again; nothing was changed." >&2
+  exit 2
+fi
+
 HOSTED_MAC_SSH_TARGET="${HOSTED_MAC_SSH_TARGET:-kevinhom@192.30.129.13}"
 HOSTED_MAC_PASSWORD_FILE="${HOSTED_MAC_PASSWORD_FILE:-secrets/hosted-mac-ssh-password}"
+HOSTED_MAC_SSH_HOST="${HOSTED_MAC_SSH_HOST:-}"
 UV_VERSION="${UV_VERSION:-0.11.19}"
 REMOTE_PYTHON_VERSION="${REMOTE_PYTHON_VERSION:-3.13}"
 UV_BIN="${UV_BIN:-}"
@@ -71,16 +80,24 @@ case "$REMOTE_PYTHON_VERSION" in
   ''|*[!0-9.]*) echo "REMOTE_PYTHON_VERSION must contain only digits and dots" >&2; exit 2 ;;
 esac
 
-if [ ! -f "$HOSTED_MAC_PASSWORD_FILE" ]; then
-  echo "Hosted Mac password file not found: $HOSTED_MAC_PASSWORD_FILE" >&2
-  exit 1
-fi
-if [ "$(stat -f %Lp "$HOSTED_MAC_PASSWORD_FILE")" != "600" ]; then
-  echo "Hosted Mac password file must have mode 600" >&2
-  exit 1
+SSH_TOOLS="ssh sshpass"
+if [ -n "$HOSTED_MAC_SSH_HOST" ]; then
+  case "$HOSTED_MAC_SSH_HOST" in
+    *[!a-zA-Z0-9._-]*) echo "Invalid HOSTED_MAC_SSH_HOST" >&2; exit 2 ;;
+  esac
+  SSH_TOOLS="ssh"
+else
+  if [ ! -f "$HOSTED_MAC_PASSWORD_FILE" ]; then
+    echo "Hosted Mac password file not found: $HOSTED_MAC_PASSWORD_FILE" >&2
+    exit 1
+  fi
+  if [ "$(stat -f %Lp "$HOSTED_MAC_PASSWORD_FILE")" != "600" ]; then
+    echo "Hosted Mac password file must have mode 600" >&2
+    exit 1
+  fi
 fi
 
-for required in git ssh sshpass tar; do
+for required in git $SSH_TOOLS tar; do
   if ! command -v "$required" >/dev/null 2>&1; then
     echo "Missing required command: $required" >&2
     exit 1
@@ -143,6 +160,10 @@ SSH_OPTIONS=(
 )
 
 ssh_remote() {
+  if [ -n "$HOSTED_MAC_SSH_HOST" ]; then
+    ssh -o BatchMode=yes "$HOSTED_MAC_SSH_HOST" "$@"
+    return
+  fi
   sshpass -f "$HOSTED_MAC_PASSWORD_FILE" ssh \
     "${SSH_OPTIONS[@]}" \
     "$HOSTED_MAC_SSH_TARGET" \
